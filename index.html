@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbit Jam · 星軌節奏機</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101116;color:#f7f5ed;font:15px Arial,sans-serif;min-height:100vh}
+header,main,footer{width:min(1120px,92%);margin:auto}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{height:84px;border-bottom:1px solid #33353e}
+strong{font:bold 24px Arial;letter-spacing:-1px;display:flex;align-items:center;gap:10px}
+small,footer,label{font:12px monospace;color:#a9abbc;letter-spacing:1px}
+main{display:grid;grid-template-columns:1.55fr 1fr;align-items:center;gap:6%;padding:36px 0}
+#sky{position:relative;aspect-ratio:1;background:radial-gradient(circle,#262438,transparent 69%);container-type:inline-size}
+svg{display:block;width:100%}
+button,select{font:inherit;color:inherit;background:#202128;border:1px solid #393a43;border-radius:12px;cursor:pointer;padding:12px 16px;touch-action:manipulation}
+button:hover,select:hover{border-color:#eeff86}
+button:disabled{opacity:.4;cursor:default}
+#play,.pad{position:absolute;transform:translate(-50%,-50%);border-radius:100%;padding:0;display:grid;place-items:center}
+#play{top:50%;left:50%;width:16%;height:16%;background:#e4ff73;color:#111;border:0;box-shadow:0 0 42px #dcff7030}
+#play svg{width:38%}
+.pad{width:7%;height:7%;grid-template:100% / 100%;background:transparent;border:none}
+.pad:before{content:'';width:36%;height:36%;border:1px solid var(--c);border-radius:50%;background:#171821;opacity:.65}
+.pad[aria-pressed=true]:before{width:58%;height:58%;background:var(--c);box-shadow:0 0 18px color-mix(in srgb,var(--c) 45%,transparent);opacity:1}
+.pad:hover:before{outline:2px solid white;outline-offset:3px}
+#hand{position:absolute;left:49.85%;bottom:50%;width:.3%;height:46%;background:linear-gradient(#fff,#ffffff40);transform-origin:bottom;pointer-events:none}
+h1{font-size:clamp(34px,4vw,54px);margin:12px 0;letter-spacing:-2px}
+p{color:#bcbeca;line-height:1.75;margin:0 0 22px}
+section>small{color:#e4ff73}
+#tracks{margin:18px 0;border-block:1px solid #343540;padding:10px 0}
+.track{padding:7px 0}
+.track button{padding:7px 10px}
+.track button:first-child{border:0;background:none;padding-left:0;display:flex;align-items:center;gap:10px;font-weight:bold}
+.track button[aria-pressed=false]{opacity:.45;text-decoration:line-through}
+i{background:var(--c);width:12px;height:12px;border-radius:50%}
+.mini{display:flex;gap:3px;flex:1;max-width:155px}
+b{flex:1;height:16px;background:#32343e;border-radius:2px}
+input{accent-color:#e4ff73;min-width:0;flex:1}
+output{font:18px monospace}
+#random{background:#e4ff73;color:#181b0a;font-weight:bold;flex:1}
+footer{border-top:1px solid #33353e;padding:22px 0;flex-wrap:wrap}
+@media(max-width:780px){main{display:flex;flex-direction:column;padding:12px 0 24px;gap:12px}#sky,section{width:min(100%,500px)}header{height:66px}header small{display:none}button,select{padding:10px}strong{font-size:20px}h1{font-size:30px;margin:6px 0}p{font-size:14px;margin-bottom:12px}}
+</style>
+<header><strong><svg style="width:38px" viewBox="0 0 40 40" fill="none" stroke="#e4ff73" stroke-width="2"><circle cx="20" cy="20" r="14"/><ellipse cx="20" cy="20" rx="21" ry="6" transform="rotate(-35 20 20)"/><circle cx="30" cy="10" r="4" fill="#e4ff73"/></svg>Orbit Jam</strong><small>ORBITAL SEQUENCER &nbsp; / &nbsp; 01</small><button id="save">↓ 匯出 WAV</button></header>
+<main>
+<div id="sky"><svg id="grid" viewBox="-300 -300 600 600" aria-hidden="true"></svg><div id="hand"></div><button id="play" aria-label="播放"></button></div>
+<section>
+<small>● &nbsp; 04 TRACKS &nbsp; / &nbsp; 16 STEPS</small>
+<h1>星軌節奏機</h1>
+<p>按中央播放，點亮星點加入音符。試著轉動其中一圈，聽同一組節拍如何換個律動。</p>
+<div class="row"><label for="preset">節奏樣本</label><select id="preset"><option>月球漫步</option><option>凌晨列車</option><option>日落海岸</option><option disabled>自由創作</option></select></div>
+<div id="tracks"></div>
+<div class="row"><label for="tempo">BPM</label><input type="range" id="tempo" min="60" max="170"><output id="speed"></output></div>
+<br>
+<div class="row"><button id="random">✦ 隨機變奏</button><button id="undo">復原</button><button id="clear">清空</button></div>
+</section></main>
+<footer><span>點樂器切換靜音　↻ 移動一格</span><span id="status" role="status">SPACE　播放 / 停止</span></footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const names=['星鈴','貝斯','踩鈸','大鼓'];
+const colors=['#c4a1ff','#58e3d3','#ff966e','#e4ff73'];
+const patterns=[
+ [96,'1001001010010100','1000010010100010','0010001000100011','1000100010011000'],
+ [132,'1010010100101001','1000101010001001','1010101110101011','1000100010001000'],
+ [76,'1000001001000010','1000000010100000','0010010000100100','1000001010010000']
+];
+let state,historyStack=[],pads=[],rows=[],art='';
+const point=(r,n)=>[r*Math.sin(n*Math.PI/8),-r*Math.cos(n*Math.PI/8)];
+for(let n=0;n<64;n++){
+ const [x,y]=point(264,n/4),[u,v]=point(n%4?270:276,n/4);
+ art+='<path stroke="#595a6a" d="M'+x+' '+y+'L'+u+' '+v+'"/>';
+ if(n%16===0){
+  const [a,b]=point(289,n/4);
+  art+='<text fill="#aaaabd" font-size="13" font-family="monospace" text-anchor="middle" x="'+a+'" y="'+(b+4)+'">0'+(1+n/16)+'</text>';
+ }
+}
+names.forEach((name,i)=>{
+ const color=colors[i],r=240-48*i;
+ art+='<circle r="'+r+'" fill="none" stroke="'+color+'" opacity=".36" stroke-width="1.5"/>';
+ const row=document.createElement('div');
+ row.className='row track';
+ row.style.setProperty('--c',color);
+ row.innerHTML='<button title="切換靜音"><i></i>'+name+'</button><div class="mini" aria-hidden="true">'+'<b></b>'.repeat(16)+'</div><button aria-label="'+name+'順時針移一格">↻</button>';
+ $('tracks').append(row);
+ rows.push(row);
+ row.firstChild.onclick=()=>edit(()=>state.mute[i]=!state.mute[i]);
+ row.lastChild.onclick=()=>edit(()=>state.notes[i].unshift(state.notes[i].pop()));
+ pads[i]=Array.from({length:16},(_,n)=>{
+  const pad=document.createElement('button'),[x,y]=point(r,n);
+  pad.className='pad';
+  pad.style.cssText='--c:'+color+';left:'+(50+x/6)+'%;top:'+(50+y/6)+'%';
+  pad.setAttribute('aria-label',name+' 第'+(n+1)+'格');
+  pad.onclick=()=>{
+   edit(()=>state.notes[i][n]^=1);
+   if(state.notes[i][n]&&!state.mute[i]&&!playing){
+    unlock(); voice(ctx,ctx.destination,i,n,ctx.currentTime);
+   }
+  };
+  $('sky').append(pad);
+  return pad;
+ });
+});
+$('grid').innerHTML=art;
+function preset(k){
+ const [bpm,...lines]=patterns[k];
+ state={bpm,notes:lines.map(s=>Array.from(s,Number)),mute:names.map(()=>false),k};
+}
+function draw(){
+ $('tempo').value=$('speed').value=state.bpm;
+ $('preset').selectedIndex=state.k;
+ $('undo').disabled=!historyStack.length;
+ rows.forEach((row,i)=>{
+  row.firstChild.setAttribute('aria-pressed',!state.mute[i]);
+  row.children[1].style.opacity=state.mute[i]?.3:1;
+  pads[i].forEach((pad,n)=>{
+   pad.setAttribute('aria-pressed',!!state.notes[i][n]);
+   pad.style.opacity=state.mute[i]?.35:1;
+   row.children[1].children[n].style.background=state.notes[i][n]?colors[i]:'';
+  });
+ });
+ try{localStorage.setItem('orbit-v1',JSON.stringify(state))}catch{}
+}
+function edit(change){
+ historyStack.push(JSON.stringify(state));
+ if(historyStack.length>100)historyStack.shift();
+ state.k=3; change(); draw();
+}
+$('preset').onchange=e=>edit(()=>preset(e.target.selectedIndex));
+$('tempo').oninput=e=>edit(()=>state.bpm=+e.target.value);
+$('undo').onclick=()=>{state=JSON.parse(historyStack.pop());draw()};
+$('clear').onclick=()=>edit(()=>state.notes.forEach(line=>line.fill(0)));
+$('random').onclick=()=>edit(()=>{
+ state.mute.fill(false);
+ state.notes=state.notes.map((line,i)=>line.map((_,n)=>
+  Number(Math.random() < [[.7,.15,.4,.3],[.85,.05,.25,.15],[.25,.2,.95,.25],[1,.03,.13,.1]][i][n%4])));
+});
+preset(0);
+try{
+ const s=JSON.parse(localStorage.getItem('orbit-v1'));
+ if(s?.notes?.length===4&&s.notes.every(l=>Array.isArray(l)&&l.length===16)&&s.mute?.length===4&&Number.isInteger(s.bpm)&&s.bpm>=60&&s.bpm<=170)state=s;
+}catch{}
+draw();
+
+// The same synthesis graph drives live playback and offline rendering.
+function voice(c,out,i,n,t){
+ const gain=c.createGain(),duration=[.7,.28,.065,.32][i];
+ gain.connect(out);
+ gain.gain.setValueAtTime(0,t);
+ gain.gain.linearRampToValueAtTime([.17,.18,.12,.43][i],t+.005);
+ gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+ let src;
+ if(i===2){
+  src=c.createBufferSource();
+  const buf=c.createBuffer(1,Math.ceil(c.sampleRate*duration),c.sampleRate);
+  const samples=buf.getChannelData(0);
+  for(let k=0;k<samples.length;k++)samples[k]=Math.random()*2-1;
+  src.buffer=buf;
+  const filter=c.createBiquadFilter();
+  filter.type='highpass';filter.frequency.value=6800;
+  src.connect(filter).connect(gain);
+ }else{
+  src=c.createOscillator();
+  src.type=i===1?'triangle':'sine';
+  const notes=[523,659,784,988,880,784,659,587,523,784,988,1175,1047,880,784,587];
+  src.frequency.setValueAtTime(i===0?notes[n]:i===1?[65.41,55,43.65,49][n>>2]:155,t);
+  if(i===3)src.frequency.exponentialRampToValueAtTime(44,t+.095);
+  src.connect(gain);
+ }
+ src.start(t);src.stop(t+duration);
+}
+function step(c,out,n,t){
+ state.notes.forEach((line,i)=>{if(line[n]&&!state.mute[i])voice(c,out,i,n,t)});
+}
+let ctx,bus,playing=false,next,index,timer,frame,queue=[];
+function unlock(){
+ ctx??=new AudioContext();
+ if(ctx.state!=='running')ctx.resume();
+}
+function schedule(){
+ const now=ctx.currentTime;
+ if(next<now-.1){next=now;queue=[]}
+ while(next<now+.09){
+  step(ctx,bus,index,next);
+  const length=15/state.bpm;
+  queue.push({n:index,t:next,length});
+  next+=length;index=(index+1)%16;
+ }
+}
+function animate(){
+ const now=ctx.currentTime;
+ while(queue.length>1&&queue[1].t<=now)queue.shift();
+ const beat=queue[0];
+ if(beat&&now>=beat.t){
+  $('hand').style.transform='rotate('+22.5*(beat.n+(now-beat.t)/beat.length)+'deg)';
+  if(!beat.shown){
+   beat.shown=true;
+   pads.forEach((line,i)=>{
+    if(!state.mute[i]&&state.notes[i][beat.n])line[beat.n].animate([{scale:1.15},{scale:1}],{duration:190});
+   });
+  }
+ }
+ frame=requestAnimationFrame(animate);
+}
+function transport(){
+ $('play').setAttribute('aria-label',playing?'停止':'播放');
+ $('play').innerHTML='<svg viewBox="0 0 24 24"><path d="'+(playing?'M5 5H19V19H5Z':'M5 2L22 12L5 22Z')+'"/></svg>';
+}
+transport();
+$('play').onclick=()=>{
+ if(playing){
+  clearInterval(timer);cancelAnimationFrame(frame);
+  bus.disconnect();queue=[];$('hand').style.transform='';
+  playing=false;
+ }else{
+  unlock();bus=ctx.createGain();bus.connect(ctx.destination);
+  playing=true;index=0;next=ctx.currentTime+.04;
+  schedule();timer=setInterval(schedule,24);animate();
+ }
+ transport();
+};
+document.addEventListener('keydown',e=>{
+ if(e.code==='Space'&&!e.repeat&&!e.target.matches('button,select,input')){
+  e.preventDefault();$('play').click();
+ }
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)$('play').click()});
+
+// Render one warm-up bar so the tail of the last bell wraps into the loop.
+$('save').onclick=async()=>{
+ const rate=44100,size=Math.round(rate*240/state.bpm);
+ $('save').disabled=true;
+ try{
+  const c=new OfflineAudioContext(1,size*3,rate);
+  for(let n=0;n<48;n++)step(c,c.destination,n%16,n*size/(16*rate));
+  const samples=(await c.startRendering()).getChannelData(0).subarray(size);
+  const bytes=new ArrayBuffer(44+samples.length*2),view=new DataView(bytes);
+  function tag(offset,str){Array.from(str).forEach((ch,i)=>view.setUint8(offset+i,ch.charCodeAt(0)))}
+  tag(0,'RIFF');tag(8,'WAVEfmt ');tag(36,'data');
+  for(const [k,v] of [[4,bytes.byteLength-8],[16,16],[24,rate],[28,rate*2],[40,bytes.byteLength-44]])view.setUint32(k,v,true);
+  for(const [k,v] of [[20,1],[22,1],[32,2],[34,16]])view.setUint16(k,v,true);
+  samples.forEach((s,i)=>view.setInt16(44+i*2,32767*Math.max(-1,Math.min(s,1)),true));
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));
+  a.download='orbit-jam.wav';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  $('status').textContent='已產生兩小節 WAV';
+ }catch{$('status').textContent='匯出失敗，請改用新版瀏覽器'}
+ finally{$('save').disabled=false}
+};
+</script>
+</html>
